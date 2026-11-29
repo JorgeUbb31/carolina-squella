@@ -1,12 +1,16 @@
 <?php
 
 use App\Http\Controllers\Api\AdminCategoryController;
+use App\Http\Controllers\Api\AdminInventoryControlController;
+use App\Http\Controllers\Api\AdminOrderController;
 use App\Http\Controllers\Api\AdminProductController;
+use App\Http\Controllers\Api\AdminQuoteRequestController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CartController;
 use App\Http\Controllers\Api\CategoryController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\ProductController;
+use App\Http\Controllers\Api\QuoteRequestController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -18,7 +22,9 @@ Route::prefix('v1')->group(function () {
     Route::put('cart', [CartController::class, 'update']);
     Route::delete('cart', [CartController::class, 'destroy']);
     Route::post('orders', [OrderController::class, 'store']);
-    Route::get('orders/{order:order_number}/payment-status', [OrderController::class, 'paymentStatus']);
+    Route::post('quote-requests', [QuoteRequestController::class, 'store'])->middleware('throttle:5,1');
+    Route::get('orders/{order:order_number}/payment-status', [OrderController::class, 'paymentStatus'])
+        ->middleware('throttle:10,1');
     Route::match(['get', 'post'], 'payments/transbank/return', [OrderController::class, 'transbankReturn'])
         ->name('payments.transbank.return');
     Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
@@ -40,6 +46,22 @@ Route::prefix('v1')->group(function () {
             Route::put('categories/{category}', [AdminCategoryController::class, 'update'])->name('admin.categories.update');
             Route::patch('categories/{category}', [AdminCategoryController::class, 'update']);
             Route::delete('categories/{category}', [AdminCategoryController::class, 'destroy'])->name('admin.categories.destroy');
+
+            Route::get('quote-requests', [AdminQuoteRequestController::class, 'index'])->name('admin.quote-requests.index');
+            Route::patch('quote-requests/{quoteRequest}', [AdminQuoteRequestController::class, 'update'])->name('admin.quote-requests.update');
+
+            Route::get('orders', [AdminOrderController::class, 'index'])->name('admin.orders.index');
+            Route::get('orders/customer', [AdminOrderController::class, 'customerByRut'])->name('admin.orders.customer');
+            Route::get('orders/monthly-report', [AdminOrderController::class, 'monthlyReport'])->name('admin.orders.monthly-report');
+            Route::post('orders', [AdminOrderController::class, 'store'])->name('admin.orders.store');
+            Route::put('orders/{order}', [AdminOrderController::class, 'updateInPerson'])->name('admin.orders.update');
+
+            Route::get('inventory-controls', [AdminInventoryControlController::class, 'index'])->name('admin.inventory-controls.index');
+            Route::post('inventory-controls', [AdminInventoryControlController::class, 'store'])->name('admin.inventory-controls.store');
+            Route::get('inventory-controls/{inventoryControl}/report', [AdminInventoryControlController::class, 'report'])->name('admin.inventory-controls.report');
+            Route::get('inventory-controls/{inventoryControl}', [AdminInventoryControlController::class, 'show'])->name('admin.inventory-controls.show');
+            Route::patch('inventory-controls/{inventoryControl}/items/{item}', [AdminInventoryControlController::class, 'updateItem'])->name('admin.inventory-controls.items.update');
+            Route::post('inventory-controls/{inventoryControl}/complete', [AdminInventoryControlController::class, 'complete'])->name('admin.inventory-controls.complete');
         });
     });
 });

@@ -1,9 +1,14 @@
 <?php
 
 use App\Contracts\TransbankGateway;
+use App\Mail\OrderReceiptMail;
 use App\Models\Category;
 use App\Models\Order;
 use App\Models\Product;
+use App\Notifications\TransbankPaymentReviewNotification;
+use App\Services\Transbank\TransbankOrderReconciler;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 use Transbank\Webpay\WebpayPlus\Exceptions\TransactionCommitException;
@@ -40,13 +45,19 @@ it('creates an order, saves its items, and decrements stock', function () {
         'delivery_address' => 'Av. Principal 123',
         'delivery_city' => 'Santiago',
         'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
         'payment_method' => 'bank_transfer',
     ]);
 
     $response->assertCreated()
         ->assertJsonPath('order.subtotal', '24000.00')
         ->assertJsonCount(1, 'order.items');
-    $this->assertDatabaseHas('orders', ['customer_email' => 'cliente@example.com', 'total' => 24000]);
+    $this->assertDatabaseHas('orders', [
+        'customer_email' => 'cliente@example.com',
+        'shipping_carrier' => 'starken',
+        'shipping_total' => 0,
+        'total' => 24000,
+    ]);
     $this->assertDatabaseHas('order_items', ['product_id' => $product->id, 'quantity' => 2]);
     $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
     $this->assertDatabaseCount('cart_items', 0);
@@ -86,11 +97,33 @@ it('rejects checkout when stock changes after the cart was saved', function () {
         'delivery_address' => 'Av. Principal 123',
         'delivery_city' => 'Santiago',
         'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
         'payment_method' => 'bank_transfer',
     ])->assertUnprocessable();
 
     $this->assertDatabaseCount('orders', 0);
     $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 0]);
+});
+
+it('rejects unsupported shipping carriers before creating an order', function () {
+    /** @var TestCase $this */
+    [$product, $cartToken] = createWebpayCart($this);
+
+    $this->postJson('/api/v1/orders', [
+        'cart_token' => $cartToken,
+        'customer_name' => 'Carolina Cliente',
+        'customer_email' => 'cliente@example.com',
+        'customer_phone' => '+56912345678',
+        'delivery_address' => 'Av. Principal 123',
+        'delivery_city' => 'Santiago',
+        'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'transportista-invalido',
+        'payment_method' => 'bank_transfer',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('shipping_carrier');
+
+    $this->assertDatabaseCount('orders', 0);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
 });
 
 it('creates a Webpay payment and reserves inventory until its result', function () {
@@ -113,6 +146,7 @@ it('creates a Webpay payment and reserves inventory until its result', function 
         'delivery_address' => 'Av. Principal 123',
         'delivery_city' => 'Santiago',
         'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
         'payment_method' => 'webpay_plus',
     ]);
 
@@ -130,8 +164,103 @@ it('creates a Webpay payment and reserves inventory until its result', function 
     $this->assertDatabaseCount('cart_items', 1);
 });
 
+it('rejects a second Webpay order for a cart with a pending payment', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    createWebpayOrder($this, $cartToken);
+
+    $this->postJson('/api/v1/orders', [
+        'cart_token' => $cartToken,
+        'customer_name' => 'Carolina Cliente',
+        'customer_email' => 'cliente@example.com',
+        'customer_phone' => '+56912345678',
+        'delivery_address' => 'Av. Principal 123',
+        'delivery_city' => 'Santiago',
+        'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
+        'payment_method' => 'webpay_plus',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('cart');
+
+    $this->assertDatabaseCount('orders', 1);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('rejects bank transfer after a pending Webpay order for the same cart', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    createWebpayOrder($this, $cartToken);
+
+    $this->postJson('/api/v1/orders', [
+        'cart_token' => $cartToken,
+        'customer_name' => 'Carolina Cliente',
+        'customer_email' => 'cliente@example.com',
+        'customer_phone' => '+56912345678',
+        'delivery_address' => 'Av. Principal 123',
+        'delivery_city' => 'Santiago',
+        'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
+        'payment_method' => 'bank_transfer',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('cart');
+
+    $this->assertDatabaseCount('orders', 1);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('rejects Webpay after a pending bank transfer order for the same cart', function () {
+    /** @var TestCase $this */
+    [$product, $cartToken] = createWebpayCart($this);
+
+    $this->postJson('/api/v1/orders', [
+        'cart_token' => $cartToken,
+        'customer_name' => 'Carolina Cliente',
+        'customer_email' => 'cliente@example.com',
+        'customer_phone' => '+56912345678',
+        'delivery_address' => 'Av. Principal 123',
+        'delivery_city' => 'Santiago',
+        'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
+        'payment_method' => 'bank_transfer',
+    ])->assertCreated();
+
+    $this->assertDatabaseHas('orders', [
+        'cart_token' => $cartToken,
+        'payment_method' => 'bank_transfer',
+        'status' => 'pending_payment',
+    ]);
+
+    $this->postJson('/api/v1/orders', [
+        'cart_token' => $cartToken,
+        'customer_name' => 'Carolina Cliente',
+        'customer_email' => 'cliente@example.com',
+        'customer_phone' => '+56912345678',
+        'delivery_address' => 'Av. Principal 123',
+        'delivery_city' => 'Santiago',
+        'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
+        'payment_method' => 'webpay_plus',
+    ])->assertUnprocessable()
+        ->assertJsonValidationErrors('cart');
+
+    $this->assertDatabaseCount('orders', 1);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
 it('confirms an authorized or captured Webpay payment only when its order details match', function (string $status) {
     /** @var TestCase $this */
+    Mail::fake();
+
     $gateway = Mockery::mock(TransbankGateway::class);
     $gateway->shouldReceive('create')->once()
         ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
@@ -164,8 +293,46 @@ it('confirms an authorized or captured Webpay payment only when its order detail
     $this->getJson('/api/v1/orders/'.$order->order_number.'/payment-status')
         ->assertOk()
         ->assertJsonPath('status', 'paid')
-        ->assertJsonPath('cart_token', $order->cart_token);
+        ->assertJsonMissingPath('cart_token');
+    $this->getJson('/api/v1/orders/'.$order->id.'/payment-status')->assertNotFound();
+
+    Mail::assertSent(OrderReceiptMail::class, 1);
+    Mail::assertSent(OrderReceiptMail::class, fn (OrderReceiptMail $mail) => $mail->hasTo('cliente@example.com'));
+    $receipt = Mail::sent(OrderReceiptMail::class)->first();
+    $this->assertStringStartsWith('%PDF', $receipt->pdf());
+    $this->assertNotNull($order->fresh()->receipt_email_sent_at);
 })->with(['AUTHORIZED', 'CAPTURED']);
+
+it('confirms an authorized Webpay payment returned after the reservation deadline', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->update(['payment_expires_at' => now()->subMinute()]);
+    $gateway->shouldReceive('commit')->once()->with('webpay-token')->andReturn([
+        'status' => 'AUTHORIZED',
+        'response_code' => 0,
+        'amount' => 24000,
+        'authorization_code' => 'auth-123',
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
+
+    $this->get('/api/v1/payments/transbank/return?token_ws=webpay-token')
+        ->assertRedirect(config('services.transbank.storefront_url').'/payment/result?status=approved&order='.$order->order_number);
+
+    $this->assertDatabaseHas('orders', [
+        'id' => $order->id,
+        'status' => 'paid',
+        'transbank_authorization_code' => 'auth-123',
+    ]);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+    $this->assertDatabaseCount('cart_items', 0);
+});
 
 it('releases reserved stock when Webpay declines a payment', function () {
     /** @var TestCase $this */
@@ -217,6 +384,37 @@ it('marks an aborted Transbank transaction as cancelled and releases its stock',
     $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
 });
 
+it('expires a non-authorized payment after commit when its reservation deadline passed', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $gateway->shouldReceive('commit')->once()->with('webpay-token')->andReturn([
+        'status' => 'INITIALIZED',
+        'response_code' => null,
+        'amount' => 24000,
+        'authorization_code' => null,
+        'buy_order' => 'unused',
+        'session_id' => 'unused',
+    ]);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->update(['payment_expires_at' => now()->subMinute()]);
+
+    $this->get('/api/v1/payments/transbank/return?token_ws=webpay-token')
+        ->assertRedirect(config('services.transbank.storefront_url').'/payment/result?status=expired&order='.$order->order_number);
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'payment_expired']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
+    $this->assertDatabaseHas('stock_movements', [
+        'product_id' => $product->id,
+        'reason' => 'payment_expired',
+        'quantity_change' => 2,
+    ]);
+});
+
 it('releases reserved stock when the customer cancels Webpay', function () {
     /** @var TestCase $this */
     $gateway = Mockery::mock(TransbankGateway::class);
@@ -240,6 +438,9 @@ it('releases reserved stock when the customer cancels Webpay', function () {
 
 it('keeps stock reserved for manual review when an authorized response mismatches the order', function () {
     /** @var TestCase $this */
+    Notification::fake();
+    config()->set('services.transbank.payment_review_alert_email', 'admin@example.com');
+
     $gateway = Mockery::mock(TransbankGateway::class);
     $gateway->shouldReceive('create')->once()
         ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
@@ -261,9 +462,39 @@ it('keeps stock reserved for manual review when an authorized response mismatche
 
     $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'payment_review']);
     $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+    Notification::assertSentOnDemand(TransbankPaymentReviewNotification::class);
 });
 
-it('expires pending Webpay orders and releases their reserved stock', function () {
+it('sends a payment-review alert when reconciliation finds a mismatched authorization', function () {
+    /** @var TestCase $this */
+    Notification::fake();
+    config()->set('services.transbank.payment_review_alert_email', 'admin@example.com');
+
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'AUTHORIZED',
+        'response_code' => 0,
+        'amount' => 12000,
+        'authorization_code' => 'auth-123',
+        'buy_order' => 'unexpected-order',
+        'session_id' => 'unexpected-session',
+    ]);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill(['created_at' => now()->subMinutes(10)])->saveQuietly();
+
+    $this->artisan('orders:reconcile-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'payment_review']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+    Notification::assertSentOnDemand(TransbankPaymentReviewNotification::class);
+});
+
+it('keeps an initialized payment pending until Transbank resolves it after the expiry window', function () {
     /** @var TestCase $this */
     $gateway = Mockery::mock(TransbankGateway::class);
     $gateway->shouldReceive('create')->once()
@@ -273,11 +504,233 @@ it('expires pending Webpay orders and releases their reserved stock', function (
     [$product, $cartToken] = createWebpayCart($this);
     $order = createWebpayOrder($this, $cartToken);
     $order->update(['payment_expires_at' => now()->subMinute()]);
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'INITIALIZED',
+        'response_code' => null,
+        'amount' => 24000,
+        'authorization_code' => null,
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'pending_payment']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('cancels an online pending order after three days and releases stock', function () {
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill([
+        'created_at' => now()->subDays(4),
+        'payment_expires_at' => now()->subDays(4),
+    ])->saveQuietly();
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'payment_cancelled']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
+    $this->assertDatabaseHas('stock_movements', [
+        'product_id' => $product->id,
+        'reason' => 'payment_cancelled',
+        'quantity_change' => 2,
+    ]);
+});
+
+it('keeps an online pending order younger than three days pending', function () {
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill([
+        'created_at' => now()->subDays(2),
+        'payment_expires_at' => now()->addDay(),
+    ])->saveQuietly();
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'pending_payment']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('releases stock for an initialized Webpay order older than the hard cap', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill([
+        'created_at' => now()->subHours(3),
+        'payment_expires_at' => now()->subHours(2),
+    ])->saveQuietly();
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'INITIALIZED',
+        'response_code' => null,
+        'amount' => 24000,
+        'authorization_code' => null,
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
 
     $this->artisan('orders:expire-transbank')->assertSuccessful();
 
     $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'payment_expired']);
     $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
+});
+
+it('does not expire a Webpay order through the bank transfer expirer', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    app(TransbankOrderReconciler::class)->expireBankTransfer($order);
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'pending_payment']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('preserves a paid order when the expiry task reconciles an approved transaction', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->update(['payment_expires_at' => now()->subMinute()]);
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'AUTHORIZED',
+        'response_code' => 0,
+        'amount' => 24000,
+        'authorization_code' => 'auth-123',
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'paid']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('reconciles a previously initialized Webpay transaction after it becomes authorized', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill(['created_at' => now()->subMinutes(10), 'updated_at' => now()->subMinutes(10)])->saveQuietly();
+    $order->update(['payment_expires_at' => now()->subMinute()]);
+
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'INITIALIZED',
+        'response_code' => null,
+        'amount' => 24000,
+        'authorization_code' => null,
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'pending_payment']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'AUTHORIZED',
+        'response_code' => 0,
+        'amount' => 24000,
+        'authorization_code' => 'auth-123',
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
+
+    $this->artisan('orders:reconcile-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'paid']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('reconciles an approved Webpay transaction after a callback timeout', function () {
+    /** @var TestCase $this */
+    Mail::fake();
+
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill(['created_at' => now()->subMinutes(10), 'updated_at' => now()->subMinutes(10)])->saveQuietly();
+    $gateway->shouldReceive('status')->once()->with('webpay-token')->andReturn([
+        'status' => 'AUTHORIZED',
+        'response_code' => 0,
+        'amount' => 24000,
+        'authorization_code' => 'auth-123',
+        'buy_order' => $order->transbank_buy_order,
+        'session_id' => $order->transbank_session_id,
+    ]);
+
+    $this->artisan('orders:reconcile-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', [
+        'id' => $order->id,
+        'status' => 'paid',
+        'transbank_authorization_code' => 'auth-123',
+    ]);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+    $this->assertDatabaseCount('cart_items', 0);
+    Mail::assertSent(OrderReceiptMail::class, 1);
+});
+
+it('retries sending receipts for paid Webpay orders without sending duplicates', function () {
+    /** @var TestCase $this */
+    Mail::fake();
+
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->update(['status' => 'paid', 'paid_at' => now()]);
+
+    $this->artisan('orders:send-paid-receipts')->assertSuccessful();
+    $this->artisan('orders:send-paid-receipts')->assertSuccessful();
+
+    Mail::assertSent(OrderReceiptMail::class, 1);
+    $this->assertNotNull($order->fresh()->receipt_email_sent_at);
+});
+
+it('keeps an expired Webpay order pending when Transbank status is unavailable', function () {
+    /** @var TestCase $this */
+    $gateway = Mockery::mock(TransbankGateway::class);
+    $gateway->shouldReceive('create')->once()
+        ->andReturn(['token' => 'webpay-token', 'url' => 'https://webpay.example/']);
+    $gateway->shouldReceive('status')->once()->with('webpay-token')
+        ->andThrow(new RuntimeException('Transbank unavailable'));
+    $this->app->instance(TransbankGateway::class, $gateway);
+
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->update(['payment_expires_at' => now()->subMinute()]);
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'pending_payment']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
 });
 
 it('releases reserved stock when creating a Webpay transaction fails', function () {
@@ -296,6 +749,7 @@ it('releases reserved stock when creating a Webpay transaction fails', function 
         'delivery_address' => 'Av. Principal 123',
         'delivery_city' => 'Santiago',
         'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
         'payment_method' => 'webpay_plus',
     ])->assertStatus(502);
 
@@ -341,6 +795,7 @@ function createWebpayOrder(TestCase $test, string $cartToken): Order
         'delivery_address' => 'Av. Principal 123',
         'delivery_city' => 'Santiago',
         'delivery_region' => 'Metropolitana',
+        'shipping_carrier' => 'starken',
         'payment_method' => 'webpay_plus',
     ]);
 
