@@ -7,7 +7,7 @@ export default function CheckoutForm({ form, onChange, error, submitting, disabl
   const phone = parsePhone(form.customer_phone)
 
   return (
-    <form className="checkout-form" onSubmit={onSubmit}>
+    <form className="checkout-form" autoComplete="on" onSubmit={onSubmit}>
       <fieldset className="payment-options">
         <legend>Método de pago</legend>
         <label>
@@ -33,8 +33,8 @@ export default function CheckoutForm({ form, onChange, error, submitting, disabl
           <small>Te contactaremos para coordinar el pago después de registrar el pedido.</small>
         </label>
       </fieldset>
-      <label>Nombre completo<input required maxLength="160" autoComplete="name" value={form.customer_name} onChange={(event) => onChange('customer_name', event.target.value)} /></label>
-      <label>Correo electrónico<input required type="email" maxLength="255" autoComplete="email" value={form.customer_email} onChange={(event) => onChange('customer_email', event.target.value)} /></label>
+      <label>Nombre completo<input required maxLength="160" autoComplete="shipping name" value={form.customer_name} onChange={(event) => onChange('customer_name', event.target.value)} /></label>
+      <label>Correo electrónico<input required type="email" maxLength="255" autoComplete="shipping email" value={form.customer_email} onChange={(event) => onChange('customer_email', event.target.value)} /></label>
       <label>Teléfono
         <span className="phone-input-group">
           <select aria-label="Prefijo telefónico" value={phone.code} onChange={(event) => onChange('customer_phone', `${event.target.value} ${phone.number}`.trim())}>
@@ -42,15 +42,20 @@ export default function CheckoutForm({ form, onChange, error, submitting, disabl
               <option key={`${country}-${code}`} value={code} title={`${country} (${code})`}>{code}</option>
             ))}
           </select>
-          <input required type="tel" maxLength="40" inputMode="tel" autoComplete="tel" placeholder="9 1234 5678" value={phone.number} onChange={(event) => onChange('customer_phone', `${phone.code} ${event.target.value}`.trim())} />
+          <input required type="tel" maxLength="40" inputMode="tel" autoComplete="shipping tel" placeholder="9 1234 5678" value={phone.number} onChange={(event) => {
+            const autofilledPhone = parsePhone(event.target.value)
+            const hasCountryPrefix = PHONE_COUNTRY_CODES.some(({ code }) => event.target.value.trim().startsWith(code))
+            const code = hasCountryPrefix ? autofilledPhone.code : phone.code
+            onChange('customer_phone', `${code} ${autofilledPhone.number}`.trim())
+          }} />
         </span>
       </label>
-      <label>Dirección<input required maxLength="255" autoComplete="street-address" value={form.delivery_address} onChange={(event) => onChange('delivery_address', event.target.value)} /></label>
+      <label>Dirección<input required maxLength="255" autoComplete="shipping street-address" value={form.delivery_address} onChange={(event) => onChange('delivery_address', event.target.value)} /></label>
       <div className="form-row">
         <label>Región
           <select
             name="delivery_region"
-            autoComplete="address-level1"
+            autoComplete="shipping address-level1"
             required
             value={form.delivery_region}
             onChange={(event) => {
@@ -65,7 +70,7 @@ export default function CheckoutForm({ form, onChange, error, submitting, disabl
         <label>Comuna
           <select
             name="delivery_city"
-            autoComplete="address-level2"
+            autoComplete="shipping address-level2"
             required
             disabled={!selectedRegion}
             value={form.delivery_city}
