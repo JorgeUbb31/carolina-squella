@@ -40,6 +40,7 @@ it('creates an order, saves its items, and decrements stock', function () {
     $response = $this->postJson('/api/v1/orders', [
         'cart_token' => $cartToken,
         'customer_name' => 'Carolina Cliente',
+        'customer_rut' => '12.345.678-5',
         'customer_email' => 'cliente@example.com',
         'customer_phone' => '+56912345678',
         'delivery_address' => 'Av. Principal 123',
@@ -54,6 +55,7 @@ it('creates an order, saves its items, and decrements stock', function () {
         ->assertJsonCount(1, 'order.items');
     $this->assertDatabaseHas('orders', [
         'customer_email' => 'cliente@example.com',
+        'customer_rut' => '123456785',
         'shipping_carrier' => 'starken',
         'shipping_total' => 0,
         'total' => 24000,
@@ -512,6 +514,41 @@ it('keeps an initialized payment pending until Transbank resolves it after the e
         'buy_order' => $order->transbank_buy_order,
         'session_id' => $order->transbank_session_id,
     ]);
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'pending_payment']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 3]);
+});
+
+it('cancels an online pending order after three days and releases stock', function () {
+    /** @var TestCase $this */
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill([
+        'created_at' => now()->subDays(4),
+        'payment_expires_at' => now()->subDays(4),
+    ])->saveQuietly();
+
+    $this->artisan('orders:expire-transbank')->assertSuccessful();
+
+    $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'payment_cancelled']);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'stock' => 5]);
+    $this->assertDatabaseHas('stock_movements', [
+        'product_id' => $product->id,
+        'reason' => 'payment_cancelled',
+        'quantity_change' => 2,
+    ]);
+});
+
+it('keeps an online pending order younger than three days pending', function () {
+    /** @var TestCase $this */
+    [$product, $cartToken] = createWebpayCart($this);
+    $order = createWebpayOrder($this, $cartToken);
+    $order->forceFill([
+        'created_at' => now()->subDays(2),
+        'payment_expires_at' => now()->addDay(),
+    ])->saveQuietly();
 
     $this->artisan('orders:expire-transbank')->assertSuccessful();
 
