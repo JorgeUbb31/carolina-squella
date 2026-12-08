@@ -205,6 +205,39 @@ jobs:
 
           chmod -R ug+rwX storage bootstrap/cache
 
+      - name: Preparar almacenamiento público de imágenes
+        working-directory: backend
+        timeout-minutes: 1
+        run: |
+          set -e
+
+          mkdir -p storage/app/public
+
+          if [ -L public/storage ]; then
+            LINK_TARGET="$(readlink -f public/storage || true)"
+            STORAGE_TARGET="$(readlink -f storage/app/public)"
+            if [ "$LINK_TARGET" != "$STORAGE_TARGET" ]; then
+              rm public/storage
+            fi
+          elif [ -e public/storage ]; then
+            echo "public/storage existe y no es un enlace; no se eliminará automáticamente"
+            exit 1
+          fi
+
+          php artisan storage:link
+
+          test -L public/storage || {
+            echo "No se creó el enlace public/storage"
+            exit 1
+          }
+
+          test "$(readlink -f public/storage)" = "$(readlink -f storage/app/public)" || {
+            echo "public/storage apunta a una ruta incorrecta"
+            exit 1
+          }
+
+          echo "Almacenamiento público preparado correctamente"
+
       - name: Ejecutar migraciones Laravel
         working-directory: backend
         timeout-minutes: 3
