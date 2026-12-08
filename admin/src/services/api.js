@@ -35,6 +35,26 @@ export async function request(path, options = {}) {
   return payload
 }
 
+export async function requestBlob(path, options = {}) {
+  const token = getToken()
+  const response = await fetch(`${API_URL}${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/pdf',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  })
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}))
+    if (response.status === 401) clearToken()
+    throw new Error(payload.message || `Error ${response.status}`)
+  }
+
+  return response.blob()
+}
+
 export async function login(email, password) {
   const payload = await request('/auth/login', {
     method: 'POST',

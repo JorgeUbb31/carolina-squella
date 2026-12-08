@@ -1,37 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, ChevronDown, ImagePlus, LoaderCircle } from 'lucide-react'
 import { FABRIC_WIDTHS, formatFabricWidth, isSoldByMeterCategory } from '../config/inventory'
-import createSlug from '../utils/createSlug'
+import { buildProductPayload, EMPTY_PRODUCT, toFormProduct, updateCategoryFields } from '../utils/productForm'
 import Modal from './Modal'
 
-const emptyProduct = {
-  category_id: '',
-  name: '',
-  description: '',
-  price: '',
-  stock: '0',
-  material: '',
-  color: '',
-  pattern: '',
-  width_cm: '',
-  height_cm: '',
-  is_blackout: false,
-  is_thermal: false,
-  is_waterproof: false,
-  sample_available: false,
-  unit_type: 'pieza',
-  image_url: '',
-  is_active: true,
-}
-
-function toFormProduct(product = emptyProduct) {
-  return Object.fromEntries(
-    Object.entries(emptyProduct).map(([key, fallback]) => [key, product[key] ?? fallback]),
-  )
-}
-
 export default function ProductModal({ product, categories, onClose, onSave }) {
-  const [form, setForm] = useState(() => toFormProduct(product || emptyProduct))
+  const [form, setForm] = useState(() => toFormProduct(product || EMPTY_PRODUCT))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [imageFile, setImageFile] = useState(null)
@@ -88,26 +62,7 @@ export default function ProductModal({ product, categories, onClose, onSave }) {
     event.preventDefault()
     setBusy(true)
     setError('')
-    const payload = {
-      ...form,
-      slug: createSlug(form.name),
-      category_id: form.category_id ? Number(form.category_id) : null,
-      price: Number(form.price),
-      stock: Number(form.stock),
-      width_cm: soldByMeter
-        ? form.width_cm ? Number(form.width_cm) : null
-        : wasSoldByMeter
-          ? null
-          : form.width_cm ? Number(form.width_cm) : null,
-      height_cm: soldByMeter
-        ? null
-        : form.height_cm ? Number(form.height_cm) : null,
-      unit_type: soldByMeter
-        ? 'metro'
-        : String(product?.category_id) === String(form.category_id)
-          ? product?.unit_type || 'pieza'
-          : 'pieza',
-    }
+    const payload = buildProductPayload(form, product, soldByMeter, wasSoldByMeter)
     try {
       await onSave(payload, product?.id, imageFile)
     } catch (saveError) {
@@ -131,16 +86,7 @@ export default function ProductModal({ product, categories, onClose, onSave }) {
             <label className="field">Tipo de producto
               <span className="select-wrap"><select value={form.category_id} onChange={(event) => {
                 const categoryId = event.target.value
-                const category = categories.find((item) => String(item.id) === categoryId)
-                const categorySellsByMeter = isSoldByMeterCategory(category)
-                setForm((current) => ({
-                  ...current,
-                  category_id: categoryId,
-                  width_cm: soldByMeter !== categorySellsByMeter ? '' : current.width_cm,
-                  unit_type: categoryId === current.category_id
-                    ? current.unit_type
-                    : categorySellsByMeter ? 'metro' : 'pieza',
-                }))
+                setForm((current) => updateCategoryFields(current, categoryId, categories))
               }}>
                 <option value="">Selecciona un tipo</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
               </select><ChevronDown size={16} /></span>

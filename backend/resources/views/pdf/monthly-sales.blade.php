@@ -39,14 +39,14 @@
             <td><span>Operaciones</span><strong>{{ $summary['operations'] }}</strong></td>
             <td><span>Ventas pagadas</span><strong>{{ $summary['paid'] }}</strong></td>
             <td><span>Pendientes de pago</span><strong>{{ $summary['pending'] }}</strong></td>
-            <td><span>Total ganado</span><strong>${{ number_format($summary['paid_total'], 0, ',', '.') }}</strong></td>
+            <td><span>Total Ingreso</span><strong>${{ number_format($summary['paid_total'], 0, ',', '.') }}</strong></td>
         </tr>
     </table>
 
     <table class="summary">
         <tr>
-            <td><span>Ganado online</span><strong>${{ number_format($summary['online_total'], 0, ',', '.') }}</strong></td>
-            <td><span>Ganado presencial</span><strong>${{ number_format($summary['in_person_total'], 0, ',', '.') }}</strong></td>
+            <td><span>Ingreso online</span><strong>${{ number_format($summary['online_total'], 0, ',', '.') }}</strong></td>
+            <td><span>Ingreso presencial</span><strong>${{ number_format($summary['in_person_total'], 0, ',', '.') }}</strong></td>
             <td colspan="2"><span>Otros estados (canceladas, fallidas o expiradas)</span><strong>{{ $summary['other_status'] }}</strong></td>
         </tr>
     </table>
