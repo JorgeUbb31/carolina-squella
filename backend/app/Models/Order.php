@@ -9,17 +9,29 @@ class Order extends Model
 {
     protected $fillable = [
         'order_number',
+        'sale_source',
         'customer_name',
+        'customer_rut',
         'customer_email',
         'customer_phone',
         'delivery_address',
         'delivery_city',
         'delivery_region',
+        'shipping_carrier',
         'payment_method',
         'status',
+        'cart_token',
         'subtotal',
         'shipping_total',
         'total',
+        'transbank_token',
+        'transbank_buy_order',
+        'transbank_session_id',
+        'transbank_authorization_code',
+        'paid_at',
+        'payment_expires_at',
+        'receipt_email_sent_at',
+        'receipt_email_claimed_at',
     ];
 
     protected function casts(): array
@@ -28,6 +40,10 @@ class Order extends Model
             'subtotal' => 'decimal:2',
             'shipping_total' => 'decimal:2',
             'total' => 'decimal:2',
+            'paid_at' => 'datetime',
+            'payment_expires_at' => 'datetime',
+            'receipt_email_sent_at' => 'datetime',
+            'receipt_email_claimed_at' => 'datetime',
         ];
     }
 

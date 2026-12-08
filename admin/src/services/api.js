@@ -10,11 +10,12 @@ export function clearToken() {
 
 export async function request(path, options = {}) {
   const token = getToken()
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData
   const response = await fetch(`${API_URL}${path}`, {
     ...options,
     headers: {
       Accept: 'application/json',
-      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(options.body && !isFormData ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options.headers,
     },
@@ -32,6 +33,26 @@ export async function request(path, options = {}) {
   }
 
   return payload
+}
+
+export async function requestBlob(path, options = {}) {
+  const token = getToken()
+  const response = await fetch(`${API_URL}${path}`, {
+    ...options,
+    headers: {
+      Accept: 'application/pdf',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  })
+
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}))
+    if (response.status === 401) clearToken()
+    throw new Error(payload.message || `Error ${response.status}`)
+  }
+
+  return response.blob()
 }
 
 export async function login(email, password) {

@@ -48,6 +48,28 @@ Este proyecto implementa un e-commerce completo con:
 
 ## 🚀 Instalación Rápida
 
+### Con Docker (proyecto completo)
+
+Requiere Docker Desktop con Docker Compose v2.24 o posterior. Desde PowerShell en la raíz del proyecto:
+
+```powershell
+.\docker-up.ps1
+```
+
+Compose inicia PostgreSQL, ejecuta las migraciones de Laravel, mantiene activo el scheduler y levanta las aplicaciones. En desarrollo se accede directamente a:
+
+- Storefront: `http://localhost:5173`
+- Panel admin: `http://localhost:3001/admin/`
+- Backend API: `http://localhost:8000/api/`
+
+En el servidor, Compose publica los puertos de las aplicaciones únicamente en `127.0.0.1`, donde el Nginx ya instalado en el host puede conectarse: `5173` para la tienda, `3001` para el panel y `8000` para Laravel/API. Compose no instala ni modifica la configuración de ese Nginx; el virtual host del servidor debe enviar cada ruta a su servicio correspondiente. PostgreSQL también queda limitado a localhost.
+
+Configura `APP_URL` con el dominio público y `STOREFRONT_URL` con la URL pública de la tienda en el entorno del servidor. Los datos de PostgreSQL se conservan en el volumen `postgres_data`. Para detener los servicios usa `docker compose down`; para borrar también la base de datos local, usa `docker compose down -v`. El script crea `backend/.env` desde `.env.example` si todavía no existe. Las variables de aplicación y base de datos se leen desde `backend/.env`; la tienda usa `storefront/.env` y el admin puede usar `admin/.env`. Los defaults de Docker están en `backend/.env.docker.example`; edita `backend/.env` para personalizar URLs y credenciales. PostgreSQL recibe solo las variables de base de datos necesarias.
+
+Para ejecutar comandos Laravel: `docker compose exec backend php artisan <comando>`.
+
+### Instalación manual
+
 ### 1️⃣ Backend (Laravel)
 
 ```bash
