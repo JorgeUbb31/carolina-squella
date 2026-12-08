@@ -9,6 +9,7 @@ export default function ProductModal({ product, categories, onClose, onSave }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [imageFile, setImageFile] = useState(null)
+  const [imageFailed, setImageFailed] = useState(false)
   const [imagePreview, setImagePreview] = useState(product?.image_url || '')
   const imageInputRef = useRef(null)
   const editing = Boolean(product?.id)
@@ -21,6 +22,7 @@ export default function ProductModal({ product, categories, onClose, onSave }) {
     : FABRIC_WIDTHS
 
   useEffect(() => {
+    setImageFailed(false)
     if (!imageFile) {
       setImagePreview(product?.image_url || '')
       return undefined
@@ -114,7 +116,9 @@ export default function ProductModal({ product, categories, onClose, onSave }) {
             {imagePreview && (
               <div className="field field-wide image-preview">
                 <span>Vista previa</span>
-                <div><img src={imagePreview} alt={`Vista previa de ${form.name || 'la imagen del producto'}`} />
+                <div>{imageFailed
+                  ? <span className="image-preview-fallback">No se pudo cargar la imagen.</span>
+                  : <img src={imagePreview} alt={`Vista previa de ${form.name || 'la imagen del producto'}`} onError={() => setImageFailed(true)} />}
                   {imageFile && <button className="button button-quiet" type="button" onClick={() => { setImageFile(null); if (imageInputRef.current) imageInputRef.current.value = '' }}>Quitar imagen seleccionada</button>}
                 </div>
               </div>
