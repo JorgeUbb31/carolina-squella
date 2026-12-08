@@ -1,13 +1,6 @@
 import { LoaderCircle, Pencil } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
-
-const PAYMENT_LABELS = {
-  cash: 'Efectivo',
-  bank_transfer: 'Transferencia',
-  debit_card: 'Tarjeta de débito',
-  credit_card: 'Tarjeta de crédito',
-  webpay_plus: 'Webpay Plus',
-}
+import { SALE_PAYMENT_LABELS } from '../config/sales'
 
 const STATUS_LABELS = {
   paid: 'Pagada',
@@ -56,7 +49,7 @@ export default function SalesTable({ sales, loading, onEditSale }) {
               </td>
               <td><span className="sales-customer-name">{sale.customer_name}</span>{sale.customer_rut && <small className="sales-customer-rut">{sale.customer_rut}</small>}</td>
               <td>{new Date(sale.created_at).toLocaleDateString('es-CL')}</td>
-              <td><span className="sale-payment">{PAYMENT_LABELS[sale.payment_method] || sale.payment_method}</span></td>
+              <td><span className="sale-payment">{SALE_PAYMENT_LABELS[sale.payment_method] || sale.payment_method}</span></td>
               <td><span className={`sale-status sale-status-${sale.status || 'paid'}`}>{STATUS_LABELS[sale.status] || 'Pagada'}</span></td>
               <td className="price-cell">{formatCurrency(sale.total)}</td>
               {onEditSale && <td><button className="icon-button" type="button" title="Editar venta presencial" aria-label={`Editar venta ${sale.order_number}`} onClick={() => onEditSale(sale)}><Pencil size={16} /></button></td>}

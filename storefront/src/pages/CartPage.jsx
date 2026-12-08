@@ -44,7 +44,7 @@ export default function CartPage({ cartItems, cartToken, cartError, onUpdateQuan
             <aside className="cart-summary">
               <h2>Resumen de compra</h2>
               <div className="summary-total"><span>Subtotal</span><strong>{formatPrice(total)}</strong></div>
-              <p>El envío no está incluido: lo pagas directamente a la empresa de transporte.</p>
+              <p>El envío no está incluido y deberá pagarse directamente a la empresa de transporte.</p>
               <button
                 className="primary-btn checkout-submit"
                 type="button"
@@ -60,7 +60,7 @@ export default function CartPage({ cartItems, cartToken, cartError, onUpdateQuan
             <section className="cart-summary checkout-details">
               <button className="secondary-btn checkout-back" type="button" onClick={() => checkout.setStep('cart')}>Volver al carrito</button>
               <h2>Datos de entrega</h2>
-              <p>Ingresa tus datos para preparar el pedido. Elige la empresa de envío; su costo lo pagas tú.</p>
+              <p>Ingresa tus datos para preparar el pedido. Selecciona la empresa de envío; el costo deberá pagarse directamente a dicha empresa.</p>
               <CheckoutForm
                 form={checkout.form}
                 onChange={checkout.updateField}

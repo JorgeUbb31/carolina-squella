@@ -1,5 +1,4 @@
-import { API_URL } from '../config/api'
-import { getToken, request } from './api'
+import { request, requestBlob } from './api'
 
 export function getInventoryControls(params = {}, options = {}) {
   const query = new URLSearchParams(params)
@@ -26,18 +25,5 @@ export function completeInventoryControl(id) {
 }
 
 export async function getInventoryControlReport(id) {
-  const token = getToken()
-  const response = await fetch(`${API_URL}/admin/inventory-controls/${id}/report`, {
-    headers: {
-      Accept: 'application/pdf',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-  })
-
-  if (!response.ok) {
-    const payload = await response.json().catch(() => ({}))
-    throw new Error(payload.message || `Error ${response.status}`)
-  }
-
-  return response.blob()
+  return requestBlob(`/admin/inventory-controls/${id}/report`)
 }
