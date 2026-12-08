@@ -24,6 +24,8 @@ services:
     volumes:
       - ./backend:/var/www/html
       - backend_vendor:/var/www/html/vendor
+      - backend_storage:/var/www/html/storage/app/public
+      - backend_storage:/var/www/html/public/storage
     environment:
       APP_NAME: ${APP_NAME:-Carolina Squella}
       APP_ENV: ${APP_ENV:-local}
@@ -47,7 +49,6 @@ services:
       sh -c 'if [ ! -f .env ]; then cp .env.example .env; fi
       && if ! grep -q "^APP_KEY=base64:" .env; then php artisan key:generate --force; fi
       && php artisan migrate --force
-      && php artisan storage:link --force
       && php artisan serve --host=0.0.0.0 --port=8000 --no-reload
       && php artisan seeder --force'
 
@@ -58,6 +59,8 @@ services:
     volumes:
       - ./backend:/var/www/html
       - backend_vendor:/var/www/html/vendor
+      - backend_storage:/var/www/html/storage/app/public
+      - backend_storage:/var/www/html/public/storage
     environment:
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-true}
@@ -120,5 +123,6 @@ services:
 volumes:
   postgres_data:
   backend_vendor:
+  backend_storage:
   admin_node_modules:
   storefront_node_modules:
