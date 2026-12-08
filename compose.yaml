@@ -30,7 +30,7 @@ services:
       APP_DEBUG: ${APP_DEBUG:-true}
       APP_URL: ${APP_URL:-http://localhost:8000}
       DB_CONNECTION: pgsql
-      DB_HOST: db
+      DB_HOST: ${DB_HOST:-db}
       DB_PORT: 5432
       DB_DATABASE: ${DB_DATABASE:-carolina_squella}
       DB_USERNAME: ${DB_USERNAME:-postgres}
@@ -48,7 +48,8 @@ services:
       && if ! grep -q "^APP_KEY=base64:" .env; then php artisan key:generate --force; fi
       && php artisan migrate --force
       && php artisan storage:link --force
-      && php artisan serve --host=0.0.0.0 --port=8000 --no-reload'
+      && php artisan serve --host=0.0.0.0 --port=8000 --no-reload
+      && php artisan seeder --force'
 
   scheduler:
     build:
@@ -61,7 +62,7 @@ services:
       APP_ENV: ${APP_ENV:-local}
       APP_DEBUG: ${APP_DEBUG:-true}
       DB_CONNECTION: pgsql
-      DB_HOST: db
+      DB_HOST: ${DB_HOST:-db}
       DB_PORT: 5432
       DB_DATABASE: ${DB_DATABASE:-carolina_squella}
       DB_USERNAME: ${DB_USERNAME:-postgres}
@@ -90,6 +91,8 @@ services:
         required: false
     environment:
       API_PROXY_TARGET: http://backend:8000
+      VITE_API_URL: /api/v1
+      VITE_BASE_PATH: /admin/
     depends_on:
       - backend
     command: npm run dev -- --host 0.0.0.0
@@ -109,6 +112,7 @@ services:
         required: false
     environment:
       API_PROXY_TARGET: http://backend:8000
+      VITE_API_URL: /api/v1
     depends_on:
       - backend
     command: npm run dev -- --host 0.0.0.0

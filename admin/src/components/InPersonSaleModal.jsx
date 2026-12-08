@@ -3,13 +3,7 @@ import { ArrowLeft, Check, Plus, Search, Trash2 } from 'lucide-react'
 import Modal from './Modal'
 import { formatCurrency } from '../utils/formatters'
 import { isValidChileanRut } from '../utils/chileanRut'
-
-const PAYMENT_LABELS = {
-  cash: 'Efectivo',
-  bank_transfer: 'Transferencia',
-  debit_card: 'Tarjeta de débito',
-  credit_card: 'Tarjeta de crédito',
-}
+import { IN_PERSON_PAYMENT_METHODS } from '../config/sales'
 
 const PHONE_COUNTRY_CODES = [
   { code: '+56', country: 'Chile' },
@@ -139,7 +133,7 @@ export default function InPersonSaleModal({
             <label className="field">
               <span>Método de pago</span>
               <select value={form.payment_method} onChange={(event) => onFormChange('payment_method', event.target.value)}>
-                {Object.entries(PAYMENT_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  {IN_PERSON_PAYMENT_METHODS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
               </select>
             </label>
           </div>
