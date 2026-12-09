@@ -49,6 +49,7 @@ Route::prefix('v1')->group(function () {
 
             Route::get('quote-requests', [AdminQuoteRequestController::class, 'index'])->name('admin.quote-requests.index');
             Route::patch('quote-requests/{quoteRequest}', [AdminQuoteRequestController::class, 'update'])->name('admin.quote-requests.update');
+            Route::post('quote-requests/{quoteRequest}/sale', [AdminOrderController::class, 'storeFromQuote'])->name('admin.quote-requests.sale');
 
             Route::get('orders', [AdminOrderController::class, 'index'])->name('admin.orders.index');
             Route::get('orders/customer', [AdminOrderController::class, 'customerByRut'])->name('admin.orders.customer');

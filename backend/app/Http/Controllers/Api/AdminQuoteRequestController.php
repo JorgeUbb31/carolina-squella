@@ -20,7 +20,7 @@ class AdminQuoteRequestController extends Controller
         ]);
 
         $quotes = QuoteRequest::query()
-            ->with('items')
+            ->with(['items', 'order'])
             ->when($filters['search'] ?? null, function ($query, $search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('name', 'like', "%{$search}%")
@@ -49,6 +49,6 @@ class AdminQuoteRequestController extends Controller
 
         $quoteRequest->update($data);
 
-        return response()->json($quoteRequest->fresh()->load('items'));
+        return response()->json($quoteRequest->fresh()->load(['items', 'order']));
     }
 }

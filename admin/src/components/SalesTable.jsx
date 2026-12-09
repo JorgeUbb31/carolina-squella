@@ -44,6 +44,11 @@ export default function SalesTable({ sales, loading, onEditSale }) {
                         <li key={item.id}>{item.product_name} · {item.quantity} × {formatCurrency(item.unit_price)}</li>
                       ))}
                     </ul>
+                    {Number(sale.discount_amount) > 0 && (
+                      <p className="sale-discount-detail">
+                        Cotización COT-{String(sale.quote_request_id).padStart(6, '0')} · Descuento {sale.discount_percentage}%: −{formatCurrency(sale.discount_amount)}
+                      </p>
+                    )}
                   </div>
                 </details>
               </td>
