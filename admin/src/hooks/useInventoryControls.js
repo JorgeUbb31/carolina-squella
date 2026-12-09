@@ -56,6 +56,38 @@ export default function useInventoryControls(onSessionExpired) {
     setCountDrafts(Object.fromEntries((control?.items || []).map((item) => [item.id, item.counted_stock ?? ''])))
   }, [control?.id])
 
+  useEffect(() => {
+    if (control?.status !== 'in_progress') return undefined
+
+    let active = true
+    let refreshing = false
+    const controlId = control.id
+
+    async function refreshActiveControl() {
+      if (refreshing || document.visibilityState === 'hidden') return
+      refreshing = true
+      try {
+        const refreshedControl = await getInventoryControl(controlId)
+        if (active) setControl(refreshedControl)
+      } catch (refreshError) {
+        if (active && !isAbortError(refreshError)) {
+          setError(refreshError.message)
+          if (!getToken()) onSessionExpired()
+        }
+      } finally {
+        refreshing = false
+      }
+    }
+
+    window.addEventListener('focus', refreshActiveControl)
+    document.addEventListener('visibilitychange', refreshActiveControl)
+    return () => {
+      active = false
+      window.removeEventListener('focus', refreshActiveControl)
+      document.removeEventListener('visibilitychange', refreshActiveControl)
+    }
+  }, [control?.id, control?.status, onSessionExpired])
+
   async function handleStart() {
     setCreating(true)
     setError('')

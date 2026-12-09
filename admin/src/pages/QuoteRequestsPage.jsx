@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, ArrowLeft, ArrowRight, LoaderCircle } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ArrowRight, BadgePercent, LoaderCircle } from 'lucide-react'
 import { formatCurrency } from '../utils/formatters'
-import { getQuoteRequests, updateQuoteRequestStatus } from '../services/quoteRequests.service'
+import { createQuoteSale, getQuoteRequests, updateQuoteRequestStatus } from '../services/quoteRequests.service'
 import { getToken } from '../services/api'
+import QuoteSaleModal from '../components/QuoteSaleModal'
 
 const PAGE_SIZE = 20
 const STATUS_LABELS = {
@@ -20,10 +21,14 @@ export default function QuoteRequestsPage({ onSessionExpired }) {
   const [pagination, setPagination] = useState({ current_page: 1, last_page: 1, total: 0 })
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
   const [loading, setLoading] = useState(true)
   const [savingId, setSavingId] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [saleQuote, setSaleQuote] = useState(null)
+  const [saleError, setSaleError] = useState('')
+  const [savingSale, setSavingSale] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -46,7 +51,26 @@ export default function QuoteRequestsPage({ onSessionExpired }) {
       })
 
     return () => controller.abort()
-  }, [page, status, onSessionExpired])
+  }, [page, status, refreshKey, onSessionExpired])
+
+  useEffect(() => {
+    let lastRefreshAt = 0
+
+    function refreshQuotesWhenVisible() {
+      if (document.visibilityState === 'hidden') return
+      const now = Date.now()
+      if (now - lastRefreshAt < 500) return
+      lastRefreshAt = now
+      setRefreshKey((current) => current + 1)
+    }
+
+    window.addEventListener('focus', refreshQuotesWhenVisible)
+    document.addEventListener('visibilitychange', refreshQuotesWhenVisible)
+    return () => {
+      window.removeEventListener('focus', refreshQuotesWhenVisible)
+      document.removeEventListener('visibilitychange', refreshQuotesWhenVisible)
+    }
+  }, [])
 
   async function handleStatusChange(quote, nextStatus) {
     if (quote.status === 'closed') return
@@ -65,6 +89,26 @@ export default function QuoteRequestsPage({ onSessionExpired }) {
       if (!getToken()) onSessionExpired()
     } finally {
       setSavingId(null)
+    }
+  }
+
+  async function handleCreateSale(data) {
+    setSavingSale(true)
+    setSaleError('')
+    setError('')
+    setNotice('')
+    try {
+      const { order } = await createQuoteSale(saleQuote.id, data)
+      setQuotes((currentQuotes) => currentQuotes.map((quote) => (
+        quote.id === saleQuote.id ? { ...quote, status: 'closed', order } : quote
+      )))
+      setNotice(`Venta ${order.order_number} registrada con ${order.discount_percentage}% de descuento.`)
+      setSaleQuote(null)
+    } catch (saveError) {
+      setSaleError(saveError.message)
+      if (!getToken()) onSessionExpired()
+    } finally {
+      setSavingSale(false)
     }
   }
 
@@ -113,6 +157,17 @@ export default function QuoteRequestsPage({ onSessionExpired }) {
                             </li>
                           ))}
                         </ul>
+                        {quote.discount_requested && !quote.order && (
+                          <button className="button button-primary quote-sale-action" type="button" onClick={() => { setSaleError(''); setSaleQuote(quote) }}>
+                            <BadgePercent size={16} />Registrar venta con descuento
+                          </button>
+                        )}
+                        {quote.order && (
+                          <p className="quote-sale-linked">
+                            Venta registrada: <strong>{quote.order.order_number}</strong>
+                            {' · Descuento '}{quote.order.discount_percentage}%
+                          </p>
+                        )}
                         <small>La solicitud no reserva stock. Verificar disponibilidad antes de confirmar.</small>
                       </div>
                     </details>
@@ -149,6 +204,13 @@ export default function QuoteRequestsPage({ onSessionExpired }) {
           </div>
         </footer>
       </section>
+      <QuoteSaleModal
+        quote={saleQuote}
+        saving={savingSale}
+        error={saleError}
+        onClose={() => { setSaleQuote(null); setSaleError('') }}
+        onSubmit={handleCreateSale}
+      />
     </>
   )
 }

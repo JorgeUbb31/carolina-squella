@@ -209,7 +209,7 @@ class AdminInventoryControlController extends Controller
 
     private function controlDetails(InventoryControl $control): InventoryControl
     {
-        return $control->load([
+        $control->load([
             'items' => fn ($query) => $query->orderBy('product_name'),
             'startedBy:id,name,email',
             'completedBy:id,name,email',
@@ -217,5 +217,27 @@ class AdminInventoryControlController extends Controller
             'items as total_items',
             'items as counted_items' => fn ($query) => $query->whereNotNull('counted_stock'),
         ]);
+
+        if ($control->status === 'in_progress') {
+            $products = Product::query()
+                ->with('category:id,name')
+                ->whereIn('id', $control->items->pluck('product_id')->filter())
+                ->get()
+                ->keyBy('id');
+
+            $control->items->each(function (InventoryControlItem $item) use ($products) {
+                $product = $products->get($item->product_id);
+                if (! $product) {
+                    return;
+                }
+
+                $item->product_name = $product->name;
+                $item->product_slug = $product->slug;
+                $item->category_name = $product->category?->name;
+                $item->unit_type = $product->unit_type ?: 'unidad';
+            });
+        }
+
+        return $control;
     }
 }
