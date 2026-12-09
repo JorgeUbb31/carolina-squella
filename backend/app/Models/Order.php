@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Order extends Model
 {
@@ -22,8 +23,11 @@ class Order extends Model
         'status',
         'cart_token',
         'subtotal',
+        'discount_percentage',
+        'discount_amount',
         'shipping_total',
         'total',
+        'quote_request_id',
         'transbank_token',
         'transbank_buy_order',
         'transbank_session_id',
@@ -38,6 +42,8 @@ class Order extends Model
     {
         return [
             'subtotal' => 'decimal:2',
+            'discount_percentage' => 'decimal:2',
+            'discount_amount' => 'decimal:2',
             'shipping_total' => 'decimal:2',
             'total' => 'decimal:2',
             'paid_at' => 'datetime',
@@ -50,5 +56,10 @@ class Order extends Model
     public function items(): HasMany
     {
         return $this->hasMany(OrderItem::class);
+    }
+
+    public function quoteRequest(): BelongsTo
+    {
+        return $this->belongsTo(QuoteRequest::class);
     }
 }

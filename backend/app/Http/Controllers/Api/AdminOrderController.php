@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Product;
+use App\Models\QuoteRequest;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -200,6 +201,121 @@ class AdminOrderController extends Controller
         return response()->json(['order' => $order->load('items')], 201);
     }
 
+    public function storeFromQuote(Request $request, QuoteRequest $quoteRequest): JsonResponse
+    {
+        $data = $request->validate([
+            'customer_rut' => ['required', 'string', 'max:12', function ($attribute, $value, $fail) {
+                if (! $this->isValidChileanRut($value)) {
+                    $fail('Ingresa un RUT chileno válido.');
+                }
+            }],
+            'payment_method' => ['required', Rule::in(['cash', 'bank_transfer', 'debit_card', 'credit_card'])],
+            'discount_percentage' => ['required', 'numeric', 'between:0.01,100'],
+        ]);
+        $data['customer_rut'] = $this->normalizeRut($data['customer_rut']);
+
+        $order = DB::transaction(function () use ($data, $quoteRequest) {
+            $lockedQuote = QuoteRequest::query()
+                ->with('items')
+                ->lockForUpdate()
+                ->findOrFail($quoteRequest->id);
+
+            if (! $lockedQuote->discount_requested) {
+                throw ValidationException::withMessages([
+                    'quote' => ['Solo se puede registrar desde una cotización que solicita descuento en sus detalles.'],
+                ]);
+            }
+            if ($lockedQuote->order()->exists()) {
+                throw ValidationException::withMessages([
+                    'quote' => ['Esta cotización ya tiene una venta registrada.'],
+                ]);
+            }
+            if ($lockedQuote->items->isEmpty()) {
+                throw ValidationException::withMessages([
+                    'quote' => ['La cotización no tiene productos para registrar.'],
+                ]);
+            }
+
+            $quoteItems = $lockedQuote->items;
+            $productIds = $quoteItems->pluck('product_id')->filter()->unique();
+            $products = Product::query()
+                ->whereIn('id', $productIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+            $subtotal = 0;
+
+            foreach ($quoteItems as $item) {
+                $product = $products->get($item->product_id);
+                if (! $product || ! $product->is_active) {
+                    throw ValidationException::withMessages([
+                        'quote' => ['Un producto de la cotización ya no está disponible.'],
+                    ]);
+                }
+                if ($product->stock < $item->quantity) {
+                    throw ValidationException::withMessages([
+                        'quote' => ["{$product->name} no tiene stock suficiente."],
+                    ]);
+                }
+
+                $subtotal += (float) $item->unit_price * (int) $item->quantity;
+            }
+
+            $discountPercentage = (float) $data['discount_percentage'];
+            $discountAmount = round($subtotal * $discountPercentage / 100, 2);
+            $order = Order::query()->create([
+                'order_number' => 'CSV-'.Str::upper(Str::random(9)),
+                'sale_source' => 'in_person',
+                'quote_request_id' => $lockedQuote->id,
+                'customer_name' => $lockedQuote->name,
+                'customer_rut' => $data['customer_rut'],
+                'customer_email' => $lockedQuote->email,
+                'customer_phone' => $lockedQuote->phone ?? '',
+                'delivery_address' => '',
+                'delivery_city' => '',
+                'delivery_region' => '',
+                'payment_method' => $data['payment_method'],
+                'status' => 'paid',
+                'subtotal' => $subtotal,
+                'discount_percentage' => $discountPercentage,
+                'discount_amount' => $discountAmount,
+                'shipping_total' => 0,
+                'total' => $subtotal - $discountAmount,
+                'paid_at' => now(),
+            ]);
+
+            foreach ($quoteItems as $item) {
+                $product = $products->get($item->product_id);
+                $lineTotal = (float) $item->unit_price * (int) $item->quantity;
+                $order->items()->create([
+                    'product_id' => $product->id,
+                    'product_name' => $item->product_name,
+                    'product_slug' => $item->product_slug,
+                    'unit_price' => $item->unit_price,
+                    'quantity' => $item->quantity,
+                    'line_total' => $lineTotal,
+                ]);
+
+                $stockBefore = (int) $product->stock;
+                $product->decrement('stock', $item->quantity);
+                $product->stockMovements()->create([
+                    'product_id' => $product->id,
+                    'quantity_change' => -((int) $item->quantity),
+                    'stock_before' => $stockBefore,
+                    'stock_after' => $stockBefore - (int) $item->quantity,
+                    'reason' => 'in_person_sale',
+                ]);
+            }
+
+            $lockedQuote->update(['status' => 'closed']);
+
+            return $order->load('items');
+        });
+
+        return response()->json(['order' => $order], 201);
+    }
+
     public function updateInPerson(Request $request, Order $order): JsonResponse
     {
         abort_unless($order->sale_source === 'in_person', 404);
@@ -313,7 +429,8 @@ class AdminOrderController extends Controller
                 'customer_phone' => $data['customer_phone'] ?? '',
                 'payment_method' => $data['payment_method'],
                 'subtotal' => $subtotal,
-                'total' => $subtotal,
+                'discount_amount' => round($subtotal * (float) $lockedOrder->discount_percentage / 100, 2),
+                'total' => $subtotal - round($subtotal * (float) $lockedOrder->discount_percentage / 100, 2),
             ]);
 
             return $lockedOrder->fresh()->load('items');

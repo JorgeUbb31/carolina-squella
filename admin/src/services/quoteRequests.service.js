@@ -11,3 +11,10 @@ export function updateQuoteRequestStatus(id, status) {
     body: JSON.stringify({ status }),
   })
 }
+
+export function createQuoteSale(id, sale) {
+  return request(`/admin/quote-requests/${id}/sale`, {
+    method: 'POST',
+    body: JSON.stringify(sale),
+  })
+}

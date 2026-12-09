@@ -1,10 +1,69 @@
 <?php
 
 use App\Models\InventoryControl;
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\StockMovement;
 use App\Models\User;
 use Tests\TestCase;
+
+it('refreshes current product details in an active control but preserves completed snapshots', function () {
+    /** @var TestCase $this */
+    $admin = User::factory()->create(['is_admin' => true]);
+    $originalCategory = Category::query()->create([
+        'name' => 'Categoría inicial',
+        'slug' => 'categoria-inicial',
+        'is_active' => true,
+    ]);
+    $updatedCategory = Category::query()->create([
+        'name' => 'Categoría actualizada',
+        'slug' => 'categoria-actualizada',
+        'is_active' => true,
+    ]);
+    $product = Product::query()->create([
+        'category_id' => $originalCategory->id,
+        'name' => 'Producto inicial',
+        'slug' => 'producto-inicial',
+        'price' => 12000,
+        'stock' => 10,
+        'unit_type' => 'pieza',
+        'is_active' => true,
+    ]);
+
+    $control = $this->actingAs($admin, 'sanctum')
+        ->postJson('/api/v1/admin/inventory-controls')
+        ->assertCreated()
+        ->json();
+    $item = collect($control['items'])->firstWhere('product_id', $product->id);
+
+    $product->update([
+        'category_id' => $updatedCategory->id,
+        'name' => 'Producto actualizado',
+        'slug' => 'producto-actualizado',
+        'unit_type' => 'metro',
+    ]);
+
+    $this->actingAs($admin, 'sanctum')
+        ->getJson("/api/v1/admin/inventory-controls/{$control['id']}")
+        ->assertOk()
+        ->assertJsonPath('items.0.product_name', 'Producto actualizado')
+        ->assertJsonPath('items.0.category_name', 'Categoría actualizada')
+        ->assertJsonPath('items.0.unit_type', 'metro')
+        ->assertJsonPath('items.0.system_stock_snapshot', 10);
+
+    $this->actingAs($admin, 'sanctum')
+        ->patchJson("/api/v1/admin/inventory-controls/{$control['id']}/items/{$item['id']}", [
+            'counted_stock' => 10,
+        ])
+        ->assertOk();
+
+    $this->actingAs($admin, 'sanctum')
+        ->postJson("/api/v1/admin/inventory-controls/{$control['id']}/complete")
+        ->assertOk()
+        ->assertJsonPath('items.0.product_name', 'Producto inicial')
+        ->assertJsonPath('items.0.category_name', 'Categoría inicial')
+        ->assertJsonPath('items.0.unit_type', 'pieza');
+});
 
 it('reconciles a physical count without overwriting later stock movements', function () {
     /** @var TestCase $this */
